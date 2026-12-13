@@ -32,3 +32,7 @@ yet**. If one fails, the error says which key or format part did not match.
 cargo build --release
 ./build_appimage.sh          # makes an AppImage
 ```
+
+## License
+
+MIT. See [LICENSE](LICENSE).
