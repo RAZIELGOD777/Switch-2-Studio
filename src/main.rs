@@ -1,5 +1,6 @@
 mod config;
 mod ghidra_bridge;
+mod meta;
 mod native;
 mod nso_parser;
 mod nx_container;
@@ -126,10 +127,7 @@ fn native_cli(args: &[String]) -> Result<String, String> {
     let projects = std::path::PathBuf::from(&settings.projects_dir);
     let mut input = std::path::PathBuf::from(own.first().ok_or("--native needs a game")?);
     if input.is_file() && nx_container::is_container(&input) {
-        let keys = nx_container::find_keys(&settings.keys_path).ok_or("prod.keys not found (set it in Settings)")?;
-        let x = nx_container::extract_exefs(&input, &nx_container::Keys::load(&keys)?, &projects.join("_extracted"))?;
-        native::remember_dump(&x.exefs_dir, &input);
-        input = x.exefs_dir;
+        input = native::unpack(&input, &settings.keys_path, &projects.join("_extracted"), &native::Job::default())?;
     }
     let game = native::Game::new(&input, &projects)?;
     let opt = native::Options { quick: own.iter().any(|a| a == "--quick"), extra, ..Default::default() };
@@ -155,5 +153,19 @@ fn native_cli(args: &[String]) -> Result<String, String> {
             last = text;
         }
         std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+}
+
+// The Linux build calls acosf and atan2f, whose newest versions need glibc 2.43. With these two of its own the program
+// also starts on older systems.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+mod old_glibc {
+    #[unsafe(no_mangle)]
+    extern "C" fn acosf(x: f32) -> f32 {
+        f64::from(x).acos() as f32
+    }
+    #[unsafe(no_mangle)]
+    extern "C" fn atan2f(y: f32, x: f32) -> f32 {
+        f64::from(y).atan2(f64::from(x)) as f32
     }
 }

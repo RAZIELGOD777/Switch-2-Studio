@@ -7,16 +7,16 @@ desktop app for Linux, or build it as a native program and play it. Made from [S
 
 ## Use
 
-1. Settings: Ghidra is found by itself (`/opt/ghidra`). Keys: your own `prod.keys` (looked for in
-   `~/.switch2/prod.keys` first; `title.keys` next to it is read too).
-2. Drop a `.xci` / `.nsp` (or an extracted `exefs/` folder, or a `.nso`/`.nro`/`.elf`) on the window.
-   The studio decrypts the game's program (main, rtld, sdk, subsdk*).
-3. Pick an executable and press **Decompile**: Ghidra exports per-function C, disassembly, strings and a
-   CMake starter project into `~/Switch2Projects/<name>`.
-
-4. **Native Build & Play** translates the whole game to C, compiles it for this PC and runs it. One button does it
-   all: the game's data (RomFS) is decrypted from the dump, the code is built, and the game starts. Later, Play
-   starts it straight away; it is only rebuilt when the game's code or the recompiler changes.
+1. **Settings:** Ghidra is found by itself (`/opt/ghidra`). Keys: your own `prod.keys` (looked for in
+   `~/.switch2/prod.keys` first; `title.keys` next to it is read too). Games folder: where your `.xci` / `.nsp` dumps
+   are (`~/Games/Switch 2` unless you change it).
+2. Your dumps are listed on the left with their own titles and icons. **Import game** adds one from elsewhere, or a
+   `.nso` / `.nro` / `.elf`; you can also drop it on the window.
+3. **Make it playable & Play** does every step that is missing: decrypts the game's code and data, translates the code
+   to C, compiles it for this PC and starts it. Later it's just **Play**; the game is only rebuilt when its code or the
+   recompiler changes. Options are on the Native tab.
+4. **Decompile with Ghidra** exports per-function C, disassembly, strings and a CMake starter project into
+   `~/Switch2Projects/<name>`. It takes the game's `main`; pick another module on the Modules tab.
 
 Command line:
 
@@ -48,7 +48,7 @@ yet**. If one fails, the error says which key or format part did not match.
 
 ```
 cargo build --release
-./build_appimage.sh          # makes an AppImage
+./build_appimage.sh          # builds it again for others and makes an AppImage
 ```
 
 ## License

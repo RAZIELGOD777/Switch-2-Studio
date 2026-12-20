@@ -98,7 +98,7 @@ impl Region {
     }
 }
 
-fn locate(f: &File, path: &Path) -> Result<(Region, &'static str)> {
+fn locate(f: &File, path: &Path) -> Result<Region> {
     let meta = f.metadata()?;
     if !meta.is_file() {
         return Err(bad("Choose a regular RomFS image or homebrew NRO."));
@@ -117,7 +117,7 @@ fn locate(f: &File, path: &Path) -> Result<(Region, &'static str)> {
     }
     let h = whole.read::<0x20>(f, 0)?;
     if u64_at(&h, 0) == 0x50 {
-        return Ok((whole, "Switch RomFS"));
+        return Ok(whole);
     }
     if &h[16..20] == b"NRO0" {
         let n = u32_at(&h, 0x18) as u64;
@@ -137,10 +137,7 @@ fn locate(f: &File, path: &Path) -> Result<(Region, &'static str)> {
         if offset < 0x38 {
             return Err(bad("Invalid NRO asset offset."));
         }
-        return Ok((
-            assets.part(offset, u64_at(&a, 0x30))?,
-            "NRO · embedded RomFS",
-        ));
+        return assets.part(offset, u64_at(&a, 0x30));
     }
     if &h[..4] == b"NSO0" {
         return Err(bad(
@@ -161,8 +158,6 @@ pub struct Image {
     src: Box<dyn Src>,
     meta: fs::Metadata,
     entries: Vec<Entry>,
-    pub kind: &'static str,
-    pub files: u64,
     pub bytes: u64,
 }
 impl Image {
@@ -172,18 +167,42 @@ impl Image {
         }
         let file = File::open(path)?;
         let meta = file.metadata()?;
-        let (src, image, kind): (Box<dyn Src>, Region, &'static str) = if is_dump(path) {
+        let (src, image): (Box<dyn Src>, Region) = if is_dump(path) {
             let r = crate::nx_container::open_romfs_with_settings(path).map_err(bad)?;
             let len = r.size;
-            (Box::new(r), Region { start: 0, len }, "Game dump · RomFS decrypted with your keys")
+            (Box::new(r), Region { start: 0, len })
         } else {
-            let (image, kind) = locate(&file, path)?;
-            (Box::new(file.try_clone()?), image, kind)
+            let image = locate(&file, path)?;
+            (Box::new(file.try_clone()?), image)
         };
-        Self::parse(file, meta, src, image, kind, p)
+        Self::parse(file, meta, src, image, p)
     }
 
-    fn parse(file: File, meta: fs::Metadata, src: Box<dyn Src>, image: Region, kind: &'static str, p: &Progress) -> Result<Self> {
+    /// a dump's control data (control.nacp, icon_*.dat): the game's title, publisher, version and icons
+    pub fn open_control(path: &Path, keys: &crate::nx_container::Keys) -> Result<Self> {
+        let file = File::open(path)?;
+        let meta = file.metadata()?;
+        let r = crate::nx_container::open_romfs(path, keys, 2).map_err(bad)?;
+        let len = r.size;
+        Self::parse(file, meta, Box::new(r), Region { start: 0, len }, &Progress::default())
+    }
+
+    /// one file's bytes (small files: the whole file is read)
+    pub fn read(&self, name: &str) -> Option<Vec<u8>> {
+        let r = self.entries.iter().find(|e| e.path == Path::new(name))?.data?;
+        if r.len > 64 << 20 {
+            return None;
+        }
+        let mut b = vec![0; r.len as usize];
+        self.src.pread(&mut b, r.start).ok()?;
+        Some(b)
+    }
+
+    pub fn names(&self) -> impl Iterator<Item = &Path> {
+        self.entries.iter().filter(|e| e.data.is_some()).map(|e| e.path.as_path())
+    }
+
+    fn parse(file: File, meta: fs::Metadata, src: Box<dyn Src>, image: Region, p: &Progress) -> Result<Self> {
         let src_ref: &dyn Src = &*src;
         let h = image.read::<0x50>(src_ref, 0)?;
         if u64_at(&h, 0) != 80 {
@@ -273,9 +292,7 @@ impl Image {
             src,
             meta,
             entries,
-            kind,
             bytes: total,
-            files: count,
         })
     }
     fn unchanged(&self) -> Result<()> {
@@ -374,7 +391,7 @@ mod tests {
             fs::write(&p, b).unwrap();
             let progress = Progress::default();
             let img = Image::open(&p, &progress).unwrap();
-            assert_eq!((img.files, img.bytes), (1, 5));
+            assert_eq!(img.bytes, 5);
             let out = dest.join(i.to_string());
             img.extract(&out, &progress).unwrap();
             assert_eq!(fs::read(out.join("test")).unwrap(), b"hello");

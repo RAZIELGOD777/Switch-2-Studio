@@ -31,7 +31,6 @@ pub struct PipelineResult {
     pub project_dir: PathBuf,
     pub elf_path: Option<PathBuf>,
     pub ghidra_project_file: Option<PathBuf>,
-    pub export_dir: Option<PathBuf>,
     pub binary_info: Option<SwitchBinaryInfo>,
     pub error_message: String,
 }
@@ -179,7 +178,6 @@ pub fn run_ghidra_pipeline(
                 project_dir: cfg.project_dir.clone(),
                 elf_path: None,
                 ghidra_project_file: None,
-                export_dir: None,
                 binary_info: None,
                 error_message: format!("Ghidra analyzeHeadless not found in: {}", cfg.ghidra_dir),
             };
@@ -196,7 +194,6 @@ pub fn run_ghidra_pipeline(
                 project_dir: cfg.project_dir.clone(),
                 elf_path: None,
                 ghidra_project_file: None,
-                export_dir: None,
                 binary_info: None,
                 error_message: format!("Failed to create {}: {}", d.display(), e),
             };
@@ -211,7 +208,6 @@ pub fn run_ghidra_pipeline(
             project_dir: cfg.project_dir,
             elf_path: None,
             ghidra_project_file: None,
-            export_dir: None,
             binary_info: None,
             error_message: format!("Failed to write Ghidra export script: {}", e),
         };
@@ -236,7 +232,6 @@ pub fn run_ghidra_pipeline(
                 project_dir: cfg.project_dir.clone(),
                 elf_path: None,
                 ghidra_project_file: None,
-                export_dir: None,
                 binary_info: None,
                 error_message: format!("Binary conversion failed: {}", e),
             };
@@ -261,7 +256,6 @@ pub fn run_ghidra_pipeline(
             project_dir: cfg.project_dir,
             elf_path: Some(elf_path),
             ghidra_project_file: None,
-            export_dir: Some(export_dir),
             binary_info: Some(bin_info),
             error_message: "Cancelled by user.".to_string(),
         };
@@ -306,7 +300,6 @@ pub fn run_ghidra_pipeline(
                 project_dir: cfg.project_dir,
                 elf_path: Some(elf_path),
                 ghidra_project_file: None,
-                export_dir: Some(export_dir),
                 binary_info: Some(bin_info),
                 error_message: format!("Failed to spawn analyzeHeadless: {}", e),
             };
@@ -369,7 +362,6 @@ pub fn run_ghidra_pipeline(
             project_dir: cfg.project_dir,
             elf_path: Some(elf_path),
             ghidra_project_file: None,
-            export_dir: Some(export_dir),
             binary_info: Some(bin_info),
             error_message: "Pipeline cancelled by user.".to_string(),
         };
@@ -382,7 +374,6 @@ pub fn run_ghidra_pipeline(
             project_dir: cfg.project_dir,
             elf_path: Some(elf_path),
             ghidra_project_file: None,
-            export_dir: Some(export_dir),
             binary_info: Some(bin_info),
             error_message: "Ghidra Headless failed to produce export/metadata.json. Check the Pipeline Console.".to_string(),
         };
@@ -401,7 +392,6 @@ pub fn run_ghidra_pipeline(
         project_dir: cfg.project_dir,
         elf_path: Some(elf_path),
         ghidra_project_file: if gpr_file.is_file() { Some(gpr_file) } else { None },
-        export_dir: Some(export_dir),
         binary_info: Some(bin_info),
         error_message: String::new(),
     }
