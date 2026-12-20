@@ -1,8 +1,10 @@
 mod config;
 mod ghidra_bridge;
+mod native;
 mod nso_parser;
 mod nx_container;
 mod project_manager;
+mod romfs;
 mod syntax;
 mod ui;
 
@@ -29,6 +31,7 @@ fn main() -> eframe::Result<()> {
             .and_then(|k| nx_container::extract_exefs(&dump, &k, &out));
         match res {
             Ok(x) => {
+                native::remember_dump(&x.exefs_dir, &dump);
                 println!("title {} -> {}", x.title_id, x.exefs_dir.display());
                 println!("files: {}", x.files.join(" "));
                 let scan = nso_parser::scan_exefs_folder(x.exefs_dir.parent().unwrap_or(&x.exefs_dir));
@@ -39,6 +42,20 @@ fn main() -> eframe::Result<()> {
             }
             Err(e) => {
                 eprintln!("{}", e);
+                std::process::exit(1)
+            }
+        }
+    }
+
+    // --native <game.xci|nsp | game folder | .nro> [--play] [--quick] [-- game options]: the Native page without the window
+    if let Some(i) = args.iter().position(|a| a == "--native") {
+        match native_cli(&args[i + 1..]) {
+            Ok(m) => {
+                println!("{m}");
+                std::process::exit(0)
+            }
+            Err(e) => {
+                eprintln!("{e}");
                 std::process::exit(1)
             }
         }
@@ -98,4 +115,45 @@ fn main() -> eframe::Result<()> {
         options,
         Box::new(|cc| Ok(Box::new(SwitchStudioApp::new(cc)))),
     )
+}
+
+fn native_cli(args: &[String]) -> Result<String, String> {
+    let (own, extra) = match args.iter().position(|a| a == "--") {
+        Some(i) => (&args[..i], args[i + 1..].to_vec()),
+        None => (args, Vec::new()),
+    };
+    let settings = StudioSettings::load();
+    let projects = std::path::PathBuf::from(&settings.projects_dir);
+    let mut input = std::path::PathBuf::from(own.first().ok_or("--native needs a game")?);
+    if input.is_file() && nx_container::is_container(&input) {
+        let keys = nx_container::find_keys(&settings.keys_path).ok_or("prod.keys not found (set it in Settings)")?;
+        let x = nx_container::extract_exefs(&input, &nx_container::Keys::load(&keys)?, &projects.join("_extracted"))?;
+        native::remember_dump(&x.exefs_dir, &input);
+        input = x.exefs_dir;
+    }
+    let game = native::Game::new(&input, &projects)?;
+    let opt = native::Options { quick: own.iter().any(|a| a == "--quick"), extra, ..Default::default() };
+    let play = own.iter().any(|a| a == "--play");
+    println!("{} -> {}", game.name, game.out.display());
+    let job = native::Job::start(move |j| {
+        if play {
+            native::make_and_play(&game, &opt, j)
+        } else if game.ready() {
+            Ok(format!("{} is already built.", game.name))
+        } else {
+            game.build(&opt, j)
+        }
+    });
+    let mut last = String::new();
+    loop {
+        if let Some(r) = job.result() {
+            return r;
+        }
+        let (text, _) = job.state();
+        if text != last {
+            println!("  {text}");
+            last = text;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
 }

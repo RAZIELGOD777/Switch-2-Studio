@@ -4,6 +4,7 @@ use crate::config::{
 use crate::ghidra_bridge::{
     launch_ghidra_gui, run_ghidra_pipeline, PipelineConfig, PipelineEvent, PipelineResult,
 };
+use crate::native::{self, Game, Job, Options, Renderer};
 use crate::nso_parser::{
     convert_to_elf64, scan_exefs_folder, ExeFSScanResult, SwitchBinaryInfo,
 };
@@ -43,6 +44,7 @@ enum Page {
     Inspector,
     StringsSymbols,
     Pipeline,
+    Native,
     Settings,
 }
 
@@ -71,7 +73,7 @@ fn fmt_bytes(n: u64) -> String {
 fn card_frame() -> Frame {
     Frame::new()
         .fill(BG_CARD)
-        .stroke(Stroke::new(1.0, BORDER))
+        .stroke(Stroke::new(1.0_f32, BORDER))
         .corner_radius(CornerRadius::same(12))
         .inner_margin(Margin::same(16))
 }
@@ -79,7 +81,7 @@ fn card_frame() -> Frame {
 fn code_frame() -> Frame {
     Frame::new()
         .fill(BG_CODE)
-        .stroke(Stroke::new(1.0, BORDER))
+        .stroke(Stroke::new(1.0_f32, BORDER))
         .corner_radius(CornerRadius::same(10))
         .inner_margin(Margin::same(12))
 }
@@ -116,6 +118,13 @@ pub struct SwitchStudioApp {
     pipeline_logs: Vec<String>,
     pipeline_rx: Option<Receiver<PipelineEvent>>,
     cancel_flag: Arc<AtomicBool>,
+
+    // Native build (Switch2Recomp)
+    native_game: Option<Result<Game, String>>,
+    native_ready: bool,
+    native_options: Options,
+    native_job: Option<Arc<Job>>,
+    shot_frames: u32,
 }
 
 impl SwitchStudioApp {
@@ -146,7 +155,15 @@ impl SwitchStudioApp {
             pipeline_logs: Vec::new(),
             pipeline_rx: None,
             cancel_flag: Arc::new(AtomicBool::new(false)),
+            native_game: None,
+            native_ready: false,
+            native_options: Options::default(),
+            native_job: None,
+            shot_frames: 0,
         };
+        if std::env::args().any(|a| a == "--native-page") {
+            app.page = Page::Native;
+        }
         // a game or folder given on the command line ("Open with"): load it straight away
         if let Some(p) = std::env::args().skip(1).find(|a| !a.starts_with("--")) {
             app.load_input_path(PathBuf::from(p));
@@ -161,17 +178,17 @@ impl SwitchStudioApp {
         visuals.extreme_bg_color = BG_INPUT;
         visuals.faint_bg_color = BG_SIDEBAR;
         visuals.widgets.noninteractive.bg_fill = BG_CARD;
-        visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, BORDER);
-        visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0, TEXT_PRIMARY);
+        visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, BORDER);
+        visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, TEXT_PRIMARY);
         visuals.widgets.inactive.bg_fill = Color32::from_rgb(0x1B, 0x25, 0x38);
-        visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, BORDER);
-        visuals.widgets.inactive.fg_stroke = Stroke::new(1.0, TEXT_PRIMARY);
+        visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, BORDER);
+        visuals.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, TEXT_PRIMARY);
         visuals.widgets.hovered.bg_fill = Color32::from_rgb(0x24, 0x31, 0x4A);
-        visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, ACCENT_CYAN);
+        visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, ACCENT_CYAN);
         visuals.widgets.active.bg_fill = Color32::from_rgb(0x16, 0x23, 0x38);
-        visuals.widgets.active.bg_stroke = Stroke::new(1.5, ACCENT_CYAN);
+        visuals.widgets.active.bg_stroke = Stroke::new(1.5_f32, ACCENT_CYAN);
         visuals.selection.bg_fill = Color32::from_rgb(0x18, 0x30, 0x4E);
-        visuals.selection.stroke = Stroke::new(1.0, ACCENT_CYAN);
+        visuals.selection.stroke = Stroke::new(1.0_f32, ACCENT_CYAN);
         ctx.set_visuals(visuals);
     }
 
@@ -193,7 +210,10 @@ impl SwitchStudioApp {
                 .and_then(|k| crate::nx_container::Keys::load(&k))
                 .and_then(|k| crate::nx_container::extract_exefs(&path, &k, &out));
             match res {
-                Ok(x) => x.exefs_dir.parent().map(|p| p.to_path_buf()).unwrap_or(x.exefs_dir),
+                Ok(x) => {
+                    native::remember_dump(&x.exefs_dir, &path);
+                    x.exefs_dir.parent().map(|p| p.to_path_buf()).unwrap_or(x.exefs_dir)
+                }
                 Err(e) => {
                     self.selected_bin_idx = None;
                     self.scan_result = None;
@@ -205,6 +225,11 @@ impl SwitchStudioApp {
             path
         };
         let res = scan_exefs_folder(&path);
+        if self.native_job.is_none() {
+            let game = Game::new(&path, Path::new(&self.settings.projects_dir));
+            self.native_ready = game.as_ref().is_ok_and(|g| g.ready());
+            self.native_game = Some(game);
+        }
         if !res.binaries.is_empty() {
             self.selected_bin_idx = Some(0);
             self.stepper_step = 1;
@@ -423,7 +448,7 @@ impl SwitchStudioApp {
             .frame(
                 Frame::new()
                     .fill(BG_SIDEBAR)
-                    .stroke(Stroke::new(1.0, BORDER))
+                    .stroke(Stroke::new(1.0_f32, BORDER))
                     .inner_margin(Margin::same(16)),
             )
             .show(ctx, |ui| {
@@ -440,7 +465,7 @@ impl SwitchStudioApp {
                                 .color(TEXT_PRIMARY),
                         );
                         ui.label(
-                            RichText::new("RUST · GHIDRA DECOMP")
+                            RichText::new("DECOMPILE · BUILD · PLAY")
                                 .size(10.5)
                                 .strong()
                                 .color(ACCENT_CYAN),
@@ -461,6 +486,7 @@ impl SwitchStudioApp {
                     ("Binary Inspector", Page::Inspector),
                     ("Strings & Symbols", Page::StringsSymbols),
                     ("Ghidra Pipeline", Page::Pipeline),
+                    ("Native Build & Play", Page::Native),
                     ("Settings", Page::Settings),
                 ];
 
@@ -475,7 +501,7 @@ impl SwitchStudioApp {
                     let btn = egui::Button::new(RichText::new(label).size(13.5).strong().color(txt_col))
                         .fill(fill)
                         .stroke(if active {
-                            Stroke::new(1.0, Color32::from_rgb(0x1E, 0x40, 0x5C))
+                            Stroke::new(1.0_f32, Color32::from_rgb(0x1E, 0x40, 0x5C))
                         } else {
                             Stroke::NONE
                         })
@@ -492,9 +518,9 @@ impl SwitchStudioApp {
                     card_frame().inner_margin(Margin::same(12)).show(ui, |ui| {
                         let ready = get_analyze_headless_path(&self.settings.ghidra_dir).is_some();
                         let (badge_txt, badge_col) = if ready {
-                            ("● Ghidra Ready", ACCENT_GREEN)
+                            ("• Ghidra Ready", ACCENT_GREEN)
                         } else {
-                            ("● Ghidra Not Found", ACCENT_RED)
+                            ("• Ghidra Not Found", ACCENT_RED)
                         };
                         ui.label(RichText::new(badge_txt).strong().size(12.0).color(badge_col));
                         ui.add_space(2.0);
@@ -554,7 +580,7 @@ impl SwitchStudioApp {
     fn render_stepper(&self, ui: &mut egui::Ui) {
         let steps = [
             ("1", "Select Switch 2 Game"),
-            ("2", "NSO → AArch64 ELF"),
+            ("2", "NSO to AArch64 ELF"),
             ("3", "Ghidra Decompilation"),
             ("4", "Explore & Export C"),
         ];
@@ -579,12 +605,12 @@ impl SwitchStudioApp {
                 };
                 Frame::new()
                     .fill(fill)
-                    .stroke(Stroke::new(1.0, border))
+                    .stroke(Stroke::new(1.0_f32, border))
                     .corner_radius(CornerRadius::same(10))
                     .inner_margin(Margin::symmetric(12, 8))
                     .show(&mut cols[idx], |ui| {
                         ui.horizontal(|ui| {
-                            let mark = if idx < self.stepper_step { "✓" } else { *num };
+                            let mark = if idx < self.stepper_step { "✔" } else { *num };
                             ui.label(RichText::new(mark).strong().color(badge_col));
                             ui.label(RichText::new(*title).strong().size(12.0).color(txt_col));
                         });
@@ -613,7 +639,7 @@ impl SwitchStudioApp {
         // Drop Zone Card
         Frame::new()
             .fill(Color32::from_rgb(0x10, 0x18, 0x27))
-            .stroke(Stroke::new(1.5, Color32::from_rgb(0x2A, 0x3B, 0x59)))
+            .stroke(Stroke::new(1.5_f32, Color32::from_rgb(0x2A, 0x3B, 0x59)))
             .corner_radius(CornerRadius::same(14))
             .inner_margin(Margin::same(22))
             .show(ui, |ui| {
@@ -857,7 +883,7 @@ impl SwitchStudioApp {
                                             continue;
                                         }
                                         let selected = self.selected_func_idx == Some(idx);
-                                        let dot = if f.decompiled { "●" } else { "○" };
+                                        let dot = if f.decompiled { "•" } else { "○" };
                                         let label = format!("{} {} [{}]", dot, f.name, f.address);
                                         if ui.selectable_label(selected, label).clicked() {
                                             clicked_idx = Some(idx);
@@ -1257,6 +1283,152 @@ impl SwitchStudioApp {
         });
     }
 
+    /// SWITCH2STUDIO_SHOT=<file.ppm>: a picture of the window after a few frames, then quit (for tests)
+    fn shot(&mut self, ctx: &egui::Context) {
+        let Ok(out) = std::env::var("SWITCH2STUDIO_SHOT") else { return };
+        self.shot_frames += 1;
+        if self.shot_frames == 10 {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
+        }
+        let img = ctx.input(|i| i.events.iter().find_map(|e| if let egui::Event::Screenshot { image, .. } = e { Some(image.clone()) } else { None }));
+        if let Some(img) = img {
+            let mut b = format!("P6\n{} {}\n255\n", img.size[0], img.size[1]).into_bytes();
+            b.extend(img.pixels.iter().flat_map(|p| [p.r(), p.g(), p.b()]));
+            let _ = std::fs::write(out, b);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+        ctx.request_repaint();
+    }
+
+    fn start_native(&mut self, build: bool, play: bool) {
+        let Some(Ok(game)) = self.native_game.clone() else { return };
+        let opt = self.native_options.clone();
+        self.status_toast = None;
+        self.native_job = Some(Job::start(move |job| match (build, play) {
+            (true, true) => native::make_and_play(&game, &opt, job),
+            (true, false) => game.build(&opt, job),
+            _ => game.play(&opt, job),
+        }));
+    }
+
+    fn poll_native(&mut self, ctx: &egui::Context) {
+        let Some(job) = &self.native_job else { return };
+        let Some(res) = job.result() else {
+            ctx.request_repaint_after(std::time::Duration::from_millis(150));
+            return;
+        };
+        self.native_job = None;
+        self.native_ready = matches!(&self.native_game, Some(Ok(g)) if g.ready());
+        self.status_toast = Some(match res {
+            Ok(m) => (m, false),
+            Err(e) => (e, true),
+        });
+    }
+
+    fn render_native_page(&mut self, ui: &mut egui::Ui) {
+        ui.label(RichText::new("Native Build & Play").size(22.0).strong());
+        ui.label(
+            RichText::new("Translate the whole game to C, compile it for this PC and run it. Built on SwitchRecomp by MZ Labs (AGPL v3).")
+                .size(13.0)
+                .color(TEXT_SECONDARY),
+        );
+        ui.add_space(12.0);
+        let tool = native::tool_status();
+        let busy = self.native_job.is_some();
+        let mut go: Option<(bool, bool)> = None;
+        card_frame().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            match &tool {
+                Ok(v) => ui.label(RichText::new(format!("• {v}")).strong().color(ACCENT_GREEN)),
+                Err(e) => ui.label(RichText::new(format!("• {e}")).strong().color(ACCENT_RED)),
+            };
+            ui.add_space(8.0);
+            let game = match &self.native_game {
+                None => {
+                    ui.label(RichText::new("Open a game first: drop a .xci / .nsp, a game folder or a homebrew .nro on the window.").color(TEXT_MUTED));
+                    return;
+                }
+                Some(Err(e)) => {
+                    ui.label(RichText::new(e).color(ACCENT_AMBER));
+                    return;
+                }
+                Some(Ok(g)) => g.clone(),
+            };
+            ui.label(RichText::new(&game.name).size(18.0).strong());
+            ui.label(RichText::new(format!("Game data: {}", game.data_source())).size(12.0).color(TEXT_SECONDARY));
+            let problem = game.problem();
+            let (state, color) = match &problem {
+                Some(p) => (p.as_str(), ACCENT_AMBER),
+                None if self.native_ready => ("Built and ready to play", ACCENT_GREEN),
+                None => ("Not built yet (or built with another Switch2Recomp version)", TEXT_SECONDARY),
+            };
+            ui.label(RichText::new(state).size(12.0).color(color));
+            ui.add_space(10.0);
+            ui.add_enabled_ui(!busy, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label("Renderer:");
+                    egui::ComboBox::from_id_salt("native_renderer").width(170.0).selected_text(self.native_options.renderer.label()).show_ui(ui, |ui| {
+                        for r in Renderer::ALL {
+                            ui.selectable_value(&mut self.native_options.renderer, r, r.label());
+                        }
+                    });
+                    ui.add_space(12.0);
+                    ui.checkbox(&mut self.native_options.fullscreen, "Full screen");
+                    ui.add_space(12.0);
+                    ui.checkbox(&mut self.native_options.quick, "Quick build").on_hover_text("Compiles much sooner, but the game runs slower");
+                });
+            });
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                let can = !busy && tool.is_ok() && problem.is_none();
+                let main = if self.native_ready { "▶  Play" } else { "Make it playable & Play" };
+                let btn = egui::Button::new(RichText::new(main).strong().color(Color32::WHITE))
+                    .fill(if can { ACCENT_RED } else { Color32::from_rgb(0x27, 0x32, 0x44) })
+                    .corner_radius(CornerRadius::same(9))
+                    .min_size(Vec2::new(210.0, 38.0));
+                if ui.add_enabled(can, btn).clicked() {
+                    go = Some((true, true));
+                }
+                let build = egui::Button::new(if self.native_ready { "Rebuild" } else { "Build only" }).min_size(Vec2::new(100.0, 38.0));
+                if ui.add_enabled(can, build).clicked() {
+                    go = Some((true, false));
+                }
+                if ui.add_enabled(busy, egui::Button::new("Stop").min_size(Vec2::new(80.0, 38.0))).clicked() {
+                    if let Some(j) = &self.native_job {
+                        j.stop();
+                    }
+                }
+                if ui.add_enabled(game.out.is_dir(), egui::Button::new("Open folder").min_size(Vec2::new(100.0, 38.0))).clicked() {
+                    let _ = Command::new("xdg-open").arg(&game.out).spawn();
+                }
+            });
+            if let Some(j) = &self.native_job {
+                let (text, part) = j.state();
+                ui.add_space(10.0);
+                ui.label(RichText::new(text).color(TEXT_SECONDARY));
+                ui.add(egui::ProgressBar::new(part).animate(true));
+            }
+        });
+        if let Some((build, play)) = go {
+            self.start_native(build, play);
+        }
+        ui.add_space(12.0);
+        if let Some(Ok(g)) = &self.native_game {
+            let newest = ["build.log", "play.log"]
+                .iter()
+                .map(|n| g.out.join(n))
+                .filter_map(|p| Some((p.metadata().ok()?.modified().ok()?, p)))
+                .max();
+            if let Some((_, p)) = newest {
+                code_frame().show(ui, |ui| {
+                    ScrollArea::vertical().id_salt("native_log").stick_to_bottom(true).auto_shrink([false, false]).show(ui, |ui| {
+                        ui.label(RichText::new(native::tail(&p, 60)).font(FontId::monospace(11.5)).color(Color32::from_rgb(0xCB, 0xD5, 0xE1)));
+                    });
+                });
+            }
+        }
+    }
+
     fn render_settings_page(&mut self, ui: &mut egui::Ui) {
         ui.label(RichText::new("Studio & Ghidra Settings").size(20.0).strong());
         ui.add_space(12.0);
@@ -1370,6 +1542,8 @@ impl SwitchStudioApp {
 impl eframe::App for SwitchStudioApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_pipeline(ctx);
+        self.poll_native(ctx);
+        self.shot(ctx);
 
         // Native Drag-and-Drop anywhere on the window
         let dropped: Vec<PathBuf> = ctx.input(|i| {
@@ -1406,7 +1580,7 @@ impl eframe::App for SwitchStudioApp {
                                 .color(if is_err { ACCENT_RED } else { ACCENT_GREEN }),
                         );
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if ui.button("✕").clicked() {
+                            if ui.button("×").clicked() {
                                 self.status_toast = None;
                             }
                         });
@@ -1422,6 +1596,7 @@ impl eframe::App for SwitchStudioApp {
                 Page::Inspector => self.render_inspector_page(ui),
                 Page::StringsSymbols => self.render_strings_page(ui),
                 Page::Pipeline => self.render_pipeline_page(ui),
+                Page::Native => self.render_native_page(ui),
                 Page::Settings => self.render_settings_page(ui),
             });
     }
