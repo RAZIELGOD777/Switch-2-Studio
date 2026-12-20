@@ -62,9 +62,6 @@ pub fn key_candidates(configured: &str) -> Vec<PathBuf> {
             v.push(h.join(rel));
         }
     }
-    for p in ["/mnt/6TB/Bios/SWTICH/prod.keys", "/mnt/6TB/Bios/SWITCH/prod.keys"] {
-        v.push(PathBuf::from(p));
-    }
     v
 }
 
@@ -405,8 +402,8 @@ impl RomfsReader {
     }
 }
 
-/// The largest RomFS of the dump's program NCAs (the game's own data), ready to read.
-pub fn open_romfs(dump: &Path, keys: &Keys) -> Result<RomfsReader, String> {
+/// The largest RomFS of the dump's NCAs of one content type: 0 program (the game's data), 2 control (title, icons)
+pub fn open_romfs(dump: &Path, keys: &Keys, content_type: u8) -> Result<RomfsReader, String> {
     let mut f = File::open(dump).map_err(|e| format!("Cannot open {}: {}", dump.display(), e))?;
     let (ncas, tickets) = list_ncas(&mut f, dump)?;
     let mut errors = Vec::new();
@@ -423,7 +420,7 @@ pub fn open_romfs(dump: &Path, keys: &Keys) -> Result<RomfsReader, String> {
                 continue;
             }
         };
-        if nca.content_type != 0 {
+        if nca.content_type != content_type {
             continue;
         }
         for sec in nca.sections.iter().filter(|s| s.fs_type == 0) {
@@ -454,7 +451,7 @@ pub fn open_romfs_with_settings(dump: &Path) -> Result<RomfsReader, String> {
     let settings = crate::config::StudioSettings::load();
     let k = find_keys(&settings.keys_path)
         .ok_or("prod.keys not found: set its location in Settings (your own keys, dumped from your Switch 2)")?;
-    open_romfs(dump, &Keys::load(&k)?)
+    open_romfs(dump, &Keys::load(&k)?, 0)
 }
 
 /// Decrypted bytes `off` into a section of the NCA starting at `nca_start`.

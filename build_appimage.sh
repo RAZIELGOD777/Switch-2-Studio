@@ -8,11 +8,18 @@ BUILD_DIR="$ROOT_DIR/build_appimage"
 APPDIR="$BUILD_DIR/${APP_NAME}.AppDir"
 DIST_DIR="$ROOT_DIR/dist"
 OUT_APPIMAGE="$DIST_DIR/${APP_NAME}-x86_64.AppImage"
-BIN_PATH="$ROOT_DIR/target/release/switch2-studio"
+BIN_PATH="$ROOT_DIR/target/dist/release/switch2-studio"
 
 RUNTIME_BIN="${APPIMAGE_RUNTIME:-$HOME/.local/share/appimage-maker/runtime-x86_64}"
 if [[ ! -f "$RUNTIME_BIN" ]]; then
     echo "ERROR: AppImage Type-2 runtime not found at $RUNTIME_BIN" >&2
+    exit 1
+fi
+# the compiler writes source paths into the program: without the remap, the builder's home folder is in it
+cd "$ROOT_DIR"
+RUSTFLAGS="--remap-path-prefix=$HOME=/build" CARGO_TARGET_DIR="$ROOT_DIR/target/dist" cargo build --release --locked
+if grep -qaF "$HOME" "$BIN_PATH"; then
+    echo "ERROR: $HOME is in the program" >&2
     exit 1
 fi
 if [[ ! -f "$BIN_PATH" ]]; then

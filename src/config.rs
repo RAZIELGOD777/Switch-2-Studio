@@ -18,6 +18,8 @@ pub struct StudioSettings {
     pub recent_projects: Vec<String>,
     /// prod.keys (the user's own, dumped from their console); empty = look in the usual places
     pub keys_path: String,
+    /// where your .xci / .nsp dumps are; empty = ~/Games/Switch 2
+    pub games_dir: String,
 }
 
 impl Default for StudioSettings {
@@ -38,6 +40,7 @@ impl Default for StudioSettings {
             export_recomp_scaffold: true,
             recent_projects: Vec::new(),
             keys_path: String::new(),
+            games_dir: String::new(),
         }
     }
 }
@@ -163,6 +166,13 @@ pub fn get_ghidra_run_path(ghidra_dir: &str) -> Option<PathBuf> {
 }
 
 impl StudioSettings {
+    pub fn games_folder(&self) -> PathBuf {
+        match self.games_dir.trim() {
+            "" => dirs_next::home_dir().unwrap_or_default().join("Games/Switch 2"),
+            d => PathBuf::from(d),
+        }
+    }
+
     pub fn ensure_ghidra_detected(&mut self) {
         if self.ghidra_dir.is_empty() || get_analyze_headless_path(&self.ghidra_dir).is_none() {
             let found = detect_ghidra_installations();

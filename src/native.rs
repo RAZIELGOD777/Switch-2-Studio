@@ -46,6 +46,20 @@ pub fn remember_dump(exefs: &Path, dump: &Path) {
     }
 }
 
+/// A dump's code, decrypted with the user's keys; the folder with exefs/ in it
+pub fn unpack(dump: &Path, keys_path: &str, out: &Path, job: &Job) -> Res<PathBuf> {
+    job.stage("Decrypting the game's code from the dump", 0.0);
+    let keys = crate::nx_container::find_keys(keys_path)
+        .ok_or("prod.keys not found: set its location in Settings (your own keys, dumped from your Switch 2)")?;
+    let x = crate::nx_container::extract_exefs(dump, &crate::nx_container::Keys::load(&keys)?, out)
+        .map_err(|e| format!("Could not read {}: {e}", dump.file_name().unwrap_or_default().to_string_lossy()))?;
+    if job.cancel.load(Relaxed) {
+        return Err("Stopped.".into());
+    }
+    remember_dump(&x.exefs_dir, dump);
+    Ok(x.exefs_dir.parent().unwrap_or(&x.exefs_dir).to_owned())
+}
+
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Renderer {
     #[default]
@@ -140,8 +154,12 @@ impl Game {
             "not found: open the .xci / .nsp, or put romfs/ next to exefs/".into()
         }
     }
+    /// the data is there without a dump to decrypt
+    pub fn data_ready(&self) -> bool {
+        self.input.is_file() || self.romfs.is_some() || self.data().is_dir()
+    }
     fn has_data(&self) -> bool {
-        self.input.is_file() || self.romfs.is_some() || self.dump.is_some() || self.data().is_dir()
+        self.data_ready() || self.dump.is_some()
     }
     /// why this game can't be built, if it can't
     pub fn problem(&self) -> Option<String> {

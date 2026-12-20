@@ -177,7 +177,6 @@ pub struct NpdmInfo {
 
 #[derive(Debug, Clone, Default)]
 pub struct ExeFSScanResult {
-    pub root_dir: String,
     pub exefs_dir: Option<String>,
     pub romfs_dir: Option<String>,
     pub npdm: Option<NpdmInfo>,
@@ -513,7 +512,6 @@ pub fn inspect_binary(path: &Path, decompress: bool) -> Result<SwitchBinaryInfo,
 
 pub fn scan_exefs_folder(folder: &Path) -> ExeFSScanResult {
     let mut result = ExeFSScanResult {
-        root_dir: folder.to_string_lossy().into_owned(),
         ..Default::default()
     };
 
