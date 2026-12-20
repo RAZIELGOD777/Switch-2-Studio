@@ -1,3 +1,5 @@
+#![cfg_attr(windows, windows_subsystem = "windows")]
+mod plat;
 mod config;
 mod ghidra_bridge;
 mod meta;
@@ -13,6 +15,7 @@ use crate::config::StudioSettings;
 use crate::ui::SwitchStudioApp;
 
 fn main() -> eframe::Result<()> {
+    plat::attach_console();
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|a| a == "--smoke-test") {
         let settings = StudioSettings::load();

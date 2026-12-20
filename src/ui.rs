@@ -19,7 +19,6 @@ use egui::{
     Vec2,
 };
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::Arc;
@@ -221,7 +220,7 @@ impl SwitchStudioApp {
         // Noto Sans Bold when it is there, otherwise the normal font under the same name
         let mut fonts = egui::FontDefinitions::default();
         let bold_file = ["/usr/share/fonts/noto/NotoSans-Bold.ttf", "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf",
-                         "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"]
+                         "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", crate::plat::WIN_BOLD]
             .iter()
             .find_map(|p| std::fs::read(p).ok());
         let mut fam: Vec<String> = Vec::new();
@@ -233,7 +232,8 @@ impl SwitchStudioApp {
         fonts.families.insert(egui::FontFamily::Name("bold".into()), fam);
         // symbols the text fonts lack (① ▾ → 🐧 …), tried last
         for (name, file) in [("sym-dejavu", "/usr/share/fonts/TTF/DejaVuSans.ttf"), ("sym-dejavu2", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
-                             ("sym-noto2", "/usr/share/fonts/noto/NotoSansSymbols2-Regular.ttf"), ("sym-noto", "/usr/share/fonts/noto/NotoSansSymbols-Regular.ttf")] {
+                             ("sym-noto2", "/usr/share/fonts/noto/NotoSansSymbols2-Regular.ttf"), ("sym-noto", "/usr/share/fonts/noto/NotoSansSymbols-Regular.ttf"),
+                             ("sym-win", crate::plat::WIN_SYMBOLS)] {
             if let Ok(data) = std::fs::read(file) {
                 fonts.font_data.insert(name.into(), std::sync::Arc::new(egui::FontData::from_owned(data)));
                 for f in [egui::FontFamily::Proportional, egui::FontFamily::Name("bold".into()), egui::FontFamily::Monospace] {
@@ -265,6 +265,7 @@ impl SwitchStudioApp {
         }
         visuals.widgets.hovered.expansion = 1.5;
         visuals.window_corner_radius = CornerRadius::same(16);
+        ctx.set_theme(egui::Theme::Dark); // not the system's light mode: the design is dark only
         ctx.set_visuals(visuals);
         ctx.style_mut(|st| {
             use egui::{FontId, TextStyle};
@@ -701,7 +702,7 @@ impl SwitchStudioApp {
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 if ui.button("Open Folder").clicked() {
                                     if let Some(ref p) = self.current_project {
-                                        let _ = Command::new("xdg-open").arg(&p.project_dir).spawn();
+                                        crate::plat::open(&p.project_dir);
                                     }
                                 }
                                 if ui.button("Save .c").clicked() {

@@ -65,7 +65,7 @@ fn make_library(dumps: Vec<PathBuf>, extracted: Vec<PathBuf>) -> Vec<LibGame> {
         let from = fs::read_to_string(e.join("dump.path")).ok().map(PathBuf::from).filter(|p| p.is_file());
         let own = lib.iter_mut().find(|g| match (&from, &g.dump) {
             (_, None) => false,
-            (Some(f), Some(d)) => d == f || d.canonicalize().is_ok_and(|d| d == *f),
+            (Some(f), Some(d)) => d == f || crate::plat::real(&d).is_ok_and(|d| d == *f),
             (None, Some(d)) => clean_stem(d) == stem,
         });
         match own {
@@ -200,9 +200,9 @@ impl SwitchStudioApp {
             self.unpack(path, false);
             return;
         }
-        let full = path.canonicalize().unwrap_or(path.clone());
+        let full = crate::plat::real(&path).unwrap_or(path.clone());
         self.scan_library(true);
-        let known = self.library.iter().find(|g| g.extracted.as_ref().is_some_and(|e| full.is_dir() && full.starts_with(e.canonicalize().unwrap_or(e.clone()))));
+        let known = self.library.iter().find(|g| g.extracted.as_ref().is_some_and(|e| full.is_dir() && full.starts_with(crate::plat::real(&e).unwrap_or(e.clone()))));
         if let Some(k) = known.map(|g| g.key()) {
             self.select_game(k);
         } else {
@@ -260,8 +260,8 @@ impl SwitchStudioApp {
         if let Some(d) = dump {
             // the dump may be new in the library, and has its code now
             self.scan_library(true);
-            let d = d.canonicalize().unwrap_or(d);
-            let k = self.library.iter().find(|g| g.dump.as_ref().is_some_and(|x| x.canonicalize().is_ok_and(|x| x == d))).map(|g| g.key());
+            let d = crate::plat::real(&d).unwrap_or(d);
+            let k = self.library.iter().find(|g| g.dump.as_ref().is_some_and(|x| crate::plat::real(&x).is_ok_and(|x| x == d))).map(|g| g.key());
             // not when another game was picked meanwhile, unless this was an import
             if let Some(k) = k.filter(|k| matches!(doing, Doing::Import { .. }) || self.lib_sel.as_ref() == Some(k)) {
                 self.select_game(k);
@@ -591,7 +591,7 @@ impl SwitchStudioApp {
                 let folder = self.current_project.as_ref().map(|p| p.project_dir.clone()).or_else(|| ng.as_ref().map(|n| n.out.clone())).filter(|p| p.is_dir());
                 if ui.add_enabled(folder.is_some(), outline("Project folder", ACCENT_GREEN).min_size(Vec2::new(0.0, 40.0))).clicked() {
                     if let Some(f) = folder {
-                        let _ = Command::new("xdg-open").arg(f).spawn();
+                        crate::plat::open(f);
                     }
                 }
                 if busy && ui.add(outline("■  Stop", ACCENT_RED).min_size(Vec2::new(0.0, 40.0))).clicked() {

@@ -4,7 +4,6 @@ use sha2::{Digest, Sha256};
 use std::{
     fs,
     io::{Read, Seek, SeekFrom},
-    os::unix::{fs::symlink, process::CommandExt},
     path::{Path, PathBuf},
     process::Command,
     sync::{
@@ -24,6 +23,9 @@ fn runtime() -> PathBuf {
 }
 /// the installed Switch2Recomp's version, or why it can't be used
 pub fn tool_status() -> Res<String> {
+    if cfg!(windows) {
+        return Err("Playing games natively works only in the Linux version of the studio for now. Decompiling works on Windows too.".into());
+    }
     let t = tools();
     if !t.join("switchrecomp.py").is_file() {
         return Err(format!("Switch2Recomp is not installed in {}", t.display()));
@@ -41,7 +43,7 @@ pub fn tool_status() -> Res<String> {
 
 /// Path of the dump an extracted ExeFS came from, kept next to the exefs/ folder: its RomFS is read from there
 pub fn remember_dump(exefs: &Path, dump: &Path) {
-    if let (Some(p), Ok(d)) = (exefs.parent(), dump.canonicalize()) {
+    if let (Some(p), Ok(d)) = (exefs.parent(), crate::plat::real(&dump)) {
         let _ = fs::write(p.join("dump.path"), d.to_string_lossy().as_bytes());
     }
 }
@@ -110,7 +112,7 @@ pub struct Game {
 
 impl Game {
     pub fn new(input: &Path, projects: &Path) -> Res<Self> {
-        let path = input.canonicalize().map_err(|e| format!("{}: {e}", input.display()))?;
+        let path = crate::plat::real(&input).map_err(|e| format!("{}: {e}", input.display()))?;
         let nro = path.is_file() && path.extension().is_some_and(|e| e.eq_ignore_ascii_case("nro"));
         let input = if nro {
             path
@@ -230,7 +232,7 @@ impl Game {
             if link.is_symlink() {
                 fs::remove_file(&link).map_err(|e| e.to_string())?;
             }
-            symlink(target, &link).map_err(|e| format!("{}: {e}", link.display()))?;
+            link_to(target, &link).map_err(|e| format!("{}: {e}", link.display()))?;
         }
         Ok(dir)
     }
@@ -239,7 +241,10 @@ impl Game {
         job.stage("Reading the game's data from the dump", 0.0);
         let p = &job.extract;
         let img = crate::romfs::Image::open(dump, p).map_err(|e| e.to_string())?;
+        #[cfg(unix)]
         let free = rustix::fs::statvfs(&self.out).map(|s| s.f_bavail * s.f_frsize).unwrap_or(u64::MAX);
+        #[cfg(not(unix))]
+        let free = u64::MAX;
         if img.bytes > free {
             return Err(format!("The game's data needs {:.1} GB and {:.1} GB are free.", img.bytes as f64 / 1e9, free as f64 / 1e9));
         }
@@ -255,6 +260,9 @@ impl Game {
     }
 
     pub fn build(&self, opt: &Options, job: &Job) -> Res<String> {
+        if cfg!(windows) {
+            return Err("Playing games natively works only in the Linux version of the studio for now. Decompiling works on Windows too.".into());
+        }
         tool_status()?;
         if let Some(p) = self.problem() {
             return Err(p);
@@ -267,7 +275,7 @@ impl Game {
         let cc = if in_path("clang") { "clang" } else { "gcc" };
         // a few threads are left for the desktop
         let jobs = std::thread::available_parallelism().map_or(4, |n| n.get()).saturating_sub(4).clamp(2, 12);
-        let mut cmd = Command::new("python3");
+        let mut cmd = crate::plat::cmd(crate::plat::PYTHON);
         cmd.arg("-u").arg(tools().join("switchrecomp.py")).arg(input);
         cmd.args(["--target", "linux", "--backend", "x11", "--cc", cc, "-o", "Game", "-O", if opt.quick { "0" } else { "2" }]);
         cmd.arg("--jobs").arg(jobs.to_string()).arg("--outdir").arg(&self.out).env_remove("SWR_CFLAGS");
@@ -289,9 +297,12 @@ impl Game {
     }
 
     pub fn play(&self, opt: &Options, job: &Job) -> Res<String> {
+        if cfg!(windows) {
+            return Err("Playing games natively works only in the Linux version of the studio for now. Decompiling works on Windows too.".into());
+        }
         let lock = self.lock()?;
         self.refresh_runtime()?;
-        let mut cmd = Command::new(self.exe());
+        let mut cmd = crate::plat::cmd(self.exe());
         if let Some(r) = opt.renderer.key() {
             cmd.arg(format!("--renderer={r}"));
         }
@@ -370,14 +381,16 @@ impl Job {
 fn run(mut cmd: Command, dir: &Path, log: &Path, lock: fs::File, job: &Job, mut line: impl FnMut(&str)) -> Res<bool> {
     let out = fs::File::create(log).map_err(|e| e.to_string())?;
     let err = out.try_clone().map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
     let mut child = cmd
         .current_dir(dir)
         .stdin(lock)
         .stdout(out)
         .stderr(err)
-        .process_group(0)
         .spawn()
         .map_err(|e| format!("{}: {e}", cmd.get_program().to_string_lossy()))?;
+    #[cfg(unix)]
     let group = rustix::process::Pid::from_child(&child);
     let mut stopping: Option<std::time::Instant> = None;
     loop {
@@ -385,18 +398,36 @@ fn run(mut cmd: Command, dir: &Path, log: &Path, lock: fs::File, job: &Job, mut 
             return if stopping.is_some() { Err("Stopped.".into()) } else { Ok(s.success()) };
         }
         if job.cancel.load(Relaxed) {
-            use rustix::process::{kill_process_group, Signal};
-            let since = *stopping.get_or_insert_with(|| {
-                let _ = kill_process_group(group, Signal::TERM);
-                std::time::Instant::now()
-            });
-            if since.elapsed() > Duration::from_secs(5) {
-                let _ = kill_process_group(group, Signal::KILL);
+            #[cfg(unix)]
+            {
+                use rustix::process::{kill_process_group, Signal};
+                let since = *stopping.get_or_insert_with(|| {
+                    let _ = kill_process_group(group, Signal::TERM);
+                    std::time::Instant::now()
+                });
+                if since.elapsed() > Duration::from_secs(5) {
+                    let _ = kill_process_group(group, Signal::KILL);
+                }
+            }
+            #[cfg(not(unix))]
+            {
+                stopping.get_or_insert_with(std::time::Instant::now);
+                let _ = child.kill();
             }
         } else if let Some(l) = tail(log, 1).lines().last() {
             line(l.trim());
         }
         std::thread::sleep(Duration::from_millis(150));
+    }
+}
+
+fn link_to(target: &Path, link: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    return std::os::unix::fs::symlink(target, link);
+    #[cfg(not(unix))]
+    {
+        let _ = (target, link);
+        Err(std::io::Error::other("the native build needs Linux"))
     }
 }
 

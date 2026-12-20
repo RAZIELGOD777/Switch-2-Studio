@@ -1,7 +1,7 @@
 # Switch 2 Studio
 
 Open a Nintendo Switch 2 game dump you own and decompile its code to C with Ghidra. A Rust (egui)
-desktop app for Linux, or build it as a native program and play it. Made from [Switch Decomp Studio](https://github.com/RAZIELGOD777/Switch-Decomp-Studio).
+desktop app for Linux and Windows. On Linux you can also build it as a native program and play it. Made from [Switch Decomp Studio](https://github.com/RAZIELGOD777/Switch-Decomp-Studio).
 
 **No games, keys or firmware are included.** You need your own `prod.keys`, dumped from your own Switch 2.
 
@@ -25,6 +25,16 @@ switch2-studio --native <game.xci|nsp|folder|nro> [--play] [--quick] [-- game op
 switch2-studio --extract <game.xci|nsp> [out]     # unpack the code only
 switch2-studio --decompile <exefs folder> [n]     # decompile without the window
 ```
+
+## Windows
+
+Download `Switch-2-Studio-1.2.1-Windows.zip` from [Releases](../../releases), unzip it and run `Switch 2 Studio.exe`.
+You also need [Ghidra](https://github.com/NationalSecurityAgency/ghidra/releases) and a [JDK 25 or newer](https://adoptium.net) (tick "Set JAVA_HOME" in its installer). Unpack Ghidra to `C:\` or your Downloads or Documents folder and the studio finds it.
+
+- **Works on Windows:** opening dumps, decompiling with Ghidra, browsing and saving the C code.
+- **Linux only for now:** building and playing a game natively. The studio tells you so when you press those buttons.
+
+The Windows version was tested with Wine, not yet on a real Windows PC. Please report problems under Issues.
 
 ## Native builds
 
